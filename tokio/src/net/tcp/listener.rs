@@ -289,6 +289,15 @@ impl TcpListener {
                 .map(|raw_socket| unsafe { std::net::TcpListener::from_raw_socket(raw_socket) })
         }
 
+        #[cfg(target_os = "poweros")]
+        {
+            use std::os::poweros::net::{FromRawSocket, IntoRawSocket};
+            self.io
+                .into_inner()
+                .map(|io| io.into_raw_socket())
+                .map(|raw_socket| unsafe { std::net::TcpListener::from_raw_socket(raw_socket) })
+        }
+
         #[cfg(target_os = "wasi")]
         {
             use std::os::fd::{FromRawFd, IntoRawFd};
@@ -443,6 +452,18 @@ cfg_unstable! {
             fn as_fd(&self) -> BorrowedFd<'_> {
                 unsafe { BorrowedFd::borrow_raw(self.as_raw_fd()) }
             }
+        }
+    }
+}
+
+#[cfg(target_os = "poweros")]
+mod sys {
+    use super::TcpListener;
+    use std::os::poweros::net::{AsRawSocket, RawSocket};
+
+    impl AsRawSocket for TcpListener {
+        fn as_raw_socket(&self) -> RawSocket {
+            self.io.as_raw_socket()
         }
     }
 }

@@ -4,8 +4,10 @@ use std::fmt;
 use std::io;
 use std::net::SocketAddr;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "poweros")))]
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, RawFd};
+#[cfg(target_os = "poweros")]
+use std::os::poweros::net::{AsRawSocket, FromRawSocket, IntoRawSocket, RawSocket};
 use std::time::Duration;
 
 cfg_windows! {
@@ -840,7 +842,7 @@ impl TcpSocket {
     /// ```
     pub async fn connect(self, addr: SocketAddr) -> io::Result<TcpStream> {
         if let Err(err) = self.inner.connect(&addr.into()) {
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "poweros")))]
             if err.raw_os_error() != Some(libc::EINPROGRESS) {
                 return Err(err);
             }
@@ -848,8 +850,13 @@ impl TcpSocket {
             if err.kind() != io::ErrorKind::WouldBlock {
                 return Err(err);
             }
+            // EINPROGRESS: a connect that does not wait.
+            #[cfg(target_os = "poweros")]
+            if err.raw_os_error() != Some(36) {
+                return Err(err);
+            }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "poweros")))]
         let mio = {
             use std::os::fd::{FromRawFd, IntoRawFd};
 
@@ -860,6 +867,14 @@ impl TcpSocket {
         #[cfg(windows)]
         let mio = {
             use std::os::windows::io::{FromRawSocket, IntoRawSocket};
+
+            let raw_socket = self.inner.into_raw_socket();
+            unsafe { mio::net::TcpStream::from_raw_socket(raw_socket) }
+        };
+
+        #[cfg(target_os = "poweros")]
+        let mio = {
+            use std::os::poweros::net::{FromRawSocket, IntoRawSocket};
 
             let raw_socket = self.inner.into_raw_socket();
             unsafe { mio::net::TcpStream::from_raw_socket(raw_socket) }
@@ -906,7 +921,7 @@ impl TcpSocket {
     pub fn listen(self, backlog: u32) -> io::Result<TcpListener> {
         self.inner
             .listen(i32::try_from(backlog).unwrap_or(i32::MAX))?;
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "poweros")))]
         let mio = {
             use std::os::fd::{FromRawFd, IntoRawFd};
 
@@ -917,6 +932,14 @@ impl TcpSocket {
         #[cfg(windows)]
         let mio = {
             use std::os::windows::io::{FromRawSocket, IntoRawSocket};
+
+            let raw_socket = self.inner.into_raw_socket();
+            unsafe { mio::net::TcpListener::from_raw_socket(raw_socket) }
+        };
+
+        #[cfg(target_os = "poweros")]
+        let mio = {
+            use std::os::poweros::net::{FromRawSocket, IntoRawSocket};
 
             let raw_socket = self.inner.into_raw_socket();
             unsafe { mio::net::TcpListener::from_raw_socket(raw_socket) }
@@ -959,7 +982,7 @@ impl TcpSocket {
     /// }
     /// ```
     pub fn from_std_stream(std_stream: std::net::TcpStream) -> TcpSocket {
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "poweros")))]
         {
             use std::os::fd::{FromRawFd, IntoRawFd};
 
@@ -970,6 +993,14 @@ impl TcpSocket {
         #[cfg(windows)]
         {
             use std::os::windows::io::{FromRawSocket, IntoRawSocket};
+
+            let raw_socket = std_stream.into_raw_socket();
+            unsafe { TcpSocket::from_raw_socket(raw_socket) }
+        }
+
+        #[cfg(target_os = "poweros")]
+        {
+            use std::os::poweros::net::{FromRawSocket, IntoRawSocket};
 
             let raw_socket = std_stream.into_raw_socket();
             unsafe { TcpSocket::from_raw_socket(raw_socket) }
@@ -1028,6 +1059,34 @@ cfg_unix_or_wasi! {
         fn into_raw_fd(self) -> RawFd {
             self.inner.into_raw_fd()
         }
+    }
+}
+
+#[cfg(target_os = "poweros")]
+impl IntoRawSocket for TcpSocket {
+    fn into_raw_socket(self) -> RawSocket {
+        self.inner.into_raw_socket()
+    }
+}
+
+#[cfg(target_os = "poweros")]
+impl AsRawSocket for TcpSocket {
+    fn as_raw_socket(&self) -> RawSocket {
+        self.inner.as_raw_socket()
+    }
+}
+
+#[cfg(target_os = "poweros")]
+impl FromRawSocket for TcpSocket {
+    /// Converts a `RawSocket` to a `TcpSocket`.
+    ///
+    /// # Notes
+    ///
+    /// The caller is responsible for ensuring that the socket is in
+    /// non-blocking mode.
+    unsafe fn from_raw_socket(socket: RawSocket) -> TcpSocket {
+        let inner = unsafe { socket2::Socket::from_raw_socket(socket) };
+        TcpSocket { inner }
     }
 }
 
