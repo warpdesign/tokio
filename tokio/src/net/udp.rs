@@ -254,7 +254,7 @@ impl UdpSocket {
     /// [`std::net::UdpSocket`]: std::net::UdpSocket
     /// [`set_nonblocking`]: fn@std::net::UdpSocket::set_nonblocking
     pub fn into_std(self) -> io::Result<std::net::UdpSocket> {
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "poweros")))]
         {
             use std::os::fd::{FromRawFd, IntoRawFd};
             self.io
@@ -266,6 +266,15 @@ impl UdpSocket {
         #[cfg(windows)]
         {
             use std::os::windows::io::{FromRawSocket, IntoRawSocket};
+            self.io
+                .into_inner()
+                .map(|io| io.into_raw_socket())
+                .map(|raw_socket| unsafe { std::net::UdpSocket::from_raw_socket(raw_socket) })
+        }
+
+        #[cfg(target_os = "poweros")]
+        {
+            use std::os::poweros::net::{FromRawSocket, IntoRawSocket};
             self.io
                 .into_inner()
                 .map(|io| io.into_raw_socket())
@@ -2322,7 +2331,7 @@ impl fmt::Debug for UdpSocket {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "poweros")))]
 mod sys {
     use super::UdpSocket;
     use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
@@ -2336,6 +2345,18 @@ mod sys {
     impl AsFd for UdpSocket {
         fn as_fd(&self) -> BorrowedFd<'_> {
             unsafe { BorrowedFd::borrow_raw(self.as_raw_fd()) }
+        }
+    }
+}
+
+#[cfg(target_os = "poweros")]
+mod sys {
+    use super::UdpSocket;
+    use std::os::poweros::net::{AsRawSocket, RawSocket};
+
+    impl AsRawSocket for UdpSocket {
+        fn as_raw_socket(&self) -> RawSocket {
+            self.io.as_raw_socket()
         }
     }
 }
